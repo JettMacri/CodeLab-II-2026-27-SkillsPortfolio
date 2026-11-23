@@ -329,7 +329,7 @@ def show_main():
     ready_btn = Button(
         root,
         text="READY",
-        font=("Courier", 11, "bold"),
+        font=("Courier", 15 , "bold"),
         bg="#c3c5c6",
         bd=0,
         width=14,
