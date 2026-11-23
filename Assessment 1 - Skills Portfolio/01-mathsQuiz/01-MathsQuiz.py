@@ -13,7 +13,9 @@ pygame.mixer.set_num_channels(8)
 root = Tk()
 root.title("Quiz Time")
 root.geometry("1024x576")
-root.resizable(False, False)
+root.minsize(640, 360)
+# allow window resizing with mouse and native minimize/close title-bar controls
+root.resizable(True, True)
 
 # resolve base directory so resource paths work regardless of run location
 script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -24,22 +26,22 @@ if os.path.exists(icon_path):
     app_icon = ImageTk.PhotoImage(Image.open(icon_path))
     root.iconphoto(False, app_icon)
 
-# loading background images and resizing them to fit the window
+# loading raw background images so they can resize cleanly with the window
 bg_path = os.path.join(script_dir, "Resources", "Quiz.png")
-bg_image_raw = Image.open(bg_path).resize((1024, 576))
-bg_img = ImageTk.PhotoImage(bg_image_raw)
+bg_image_raw = Image.open(bg_path)
+bg_img = ImageTk.PhotoImage(bg_image_raw.resize((1024, 576)))
 
 bg2_path = os.path.join(script_dir, "Resources", "Diffuculty.png")
-bg2_image_raw = Image.open(bg2_path).resize((1024, 576))
-bg2_img = ImageTk.PhotoImage(bg2_image_raw)
+bg2_image_raw = Image.open(bg2_path)
+bg2_img = ImageTk.PhotoImage(bg2_image_raw.resize((1024, 576)))
 
 bg3_path = os.path.join(script_dir, "Resources", "Question.png")
-bg3_image_raw = Image.open(bg3_path).resize((1024, 576))
-bg3_img = ImageTk.PhotoImage(bg3_image_raw)
+bg3_image_raw = Image.open(bg3_path)
+bg3_img = ImageTk.PhotoImage(bg3_image_raw.resize((1024, 576)))
 
 ready_bg_path = os.path.join(script_dir, "Resources", "Ready.png")
-ready_bg_raw = Image.open(ready_bg_path).resize((1024, 576))
-ready_bg_img = ImageTk.PhotoImage(ready_bg_raw)
+ready_bg_raw = Image.open(ready_bg_path)
+ready_bg_img = ImageTk.PhotoImage(ready_bg_raw.resize((1024, 576)))
 
 # audio file paths inside the resources folder
 correct_sound_path = os.path.join(script_dir, "Resources", "correct.mp3")
@@ -167,7 +169,7 @@ canvas = Canvas(
     height=576,
     highlightthickness=0
 )
-canvas.pack()
+canvas.pack(fill="both", expand=True)
 
 # tracking game state
 current_difficulty = ""
@@ -175,6 +177,10 @@ question_number = 0
 score = 0
 active_screen = "main"
 current_correct_answer = None
+is_fullscreen = False
+bg_canvas_id = None
+last_win_size = (0, 0)
+positioned_items = []  # stores (item_id, base_x, base_y) for smooth resizing
 
 # questions grouped by difficulty level (8 per level)
 questions = {
@@ -211,20 +217,84 @@ questions = {
 }
 
 
+# register a canvas text or window item using its 1024x576 base coordinates
+def place_item(item_id, base_x, base_y):
+    w = max(1, canvas.winfo_width())
+    h = max(1, canvas.winfo_height())
+    positioned_items.append((item_id, base_x, base_y))
+    canvas.coords(item_id, int(base_x * (w / 1024)), int(base_y * (h / 576)))
+    return item_id
+
+
+# return the PhotoImage resized to current canvas size for the active screen
+def get_scaled_bg(width, height):
+    global bg_img, bg2_img, bg3_img, ready_bg_img
+    if active_screen == "difficulty":
+        bg2_img = ImageTk.PhotoImage(bg2_image_raw.resize((width, height)))
+        return bg2_img
+    if active_screen == "countdown":
+        ready_bg_img = ImageTk.PhotoImage(ready_bg_raw.resize((width, height)))
+        return ready_bg_img
+    if active_screen in ("quiz", "results"):
+        bg3_img = ImageTk.PhotoImage(bg3_image_raw.resize((width, height)))
+        return bg3_img
+    bg_img = ImageTk.PhotoImage(bg_image_raw.resize((width, height)))
+    return bg_img
+
+
+# smoothly update background and existing item coordinates on mouse resize
+def handle_canvas_resize(event):
+    global last_win_size
+    new_size = (event.width, event.height)
+    if new_size == last_win_size or event.width < 50 or event.height < 50:
+        return
+    last_win_size = new_size
+
+    if bg_canvas_id is not None:
+        canvas.itemconfig(bg_canvas_id, image=get_scaled_bg(event.width, event.height))
+
+    sx = event.width / 1024
+    sy = event.height / 576
+    for item_id, base_x, base_y in positioned_items:
+        canvas.coords(item_id, int(base_x * sx), int(base_y * sy))
+
+
+# toggle full screen mode on or off via keyboard shortcut
+def toggle_fullscreen():
+    global is_fullscreen
+    is_fullscreen = not is_fullscreen
+    root.attributes("-fullscreen", is_fullscreen)
+    root.update_idletasks()
+    w = max(50, canvas.winfo_width())
+    h = max(50, canvas.winfo_height())
+    if bg_canvas_id is not None:
+        canvas.itemconfig(bg_canvas_id, image=get_scaled_bg(w, h))
+    sx = w / 1024
+    sy = h / 576
+    for item_id, base_x, base_y in positioned_items:
+        canvas.coords(item_id, int(base_x * sx), int(base_y * sy))
+
+
 # shows instructions using a messagebox popup
 def show_instructions():
     messagebox.showinfo(
         "Instructions",
         "Click READY (or press Enter) to pick a difficulty.\n"
         "Select an answer by clicking or pressing keys 1-4.\n"
+        "Drag window edges to resize or use title-bar minimize and close buttons.\n"
         "Use the SFX and BGM sliders in the top-right to adjust volume."
     )
 
 
 # handles keyboard shortcuts with root.bind("<Key>", ...)
 def handle_keypress(event):
+    # F11 toggles full screen and Escape exits full screen
+    if event.keysym == "F11":
+        toggle_fullscreen()
+    elif event.keysym == "Escape" and is_fullscreen:
+        toggle_fullscreen()
     # Enter starts from main screen
-    if active_screen == "main" and event.keysym == "Return":
+    elif active_screen == "main" and event.keysym == "Return":
         show_difficulty()
     # number keys 1-4 map to option indices 0-3 during quiz
     elif active_screen == "quiz" and event.char in ("1", "2", "3", "4") and current_correct_answer is not None:
@@ -234,11 +304,12 @@ def handle_keypress(event):
         show_difficulty()
 
 
-# listen for key presses across the window
+# listen for key presses and canvas resize events
 root.bind("<Key>", handle_keypress)
+canvas.bind("<Configure>", handle_canvas_resize)
 
 
-# draws the sfx and bgm sliders on each screen
+# draws sfx and bgm sliders on each screen
 def add_audio_controls():
     check_bgm()
 
@@ -250,7 +321,7 @@ def add_audio_controls():
         bg="#34495e",
         fg="#ffffff"
     )
-    canvas.create_window(840, 28, window=sfx_label)
+    place_item(canvas.create_window(840, 28, window=sfx_label), 840, 28)
 
     sfx_slider = Scale(
         root,
@@ -265,11 +336,9 @@ def add_audio_controls():
         command=set_sfx_volume
     )
     sfx_slider.set(int(sfx_volume * 100))
-    canvas.create_window(
-        935, 28,
-        window=sfx_slider,
-        width=120,
-        height=18
+    place_item(
+        canvas.create_window(935, 28, window=sfx_slider, width=120, height=18),
+        935, 28
     )
 
     # bgm label and horizontal slider
@@ -280,7 +349,7 @@ def add_audio_controls():
         bg="#34495e",
         fg="#ffffff"
     )
-    canvas.create_window(840, 56, window=bgm_label)
+    place_item(canvas.create_window(840, 56, window=bgm_label), 840, 56)
 
     bgm_slider = Scale(
         root,
@@ -295,17 +364,18 @@ def add_audio_controls():
         command=set_bgm_volume
     )
     bgm_slider.set(int(bgm_volume * 100))
-    canvas.create_window(
-        935, 56,
-        window=bgm_slider,
-        width=120,
-        height=18
+    place_item(
+        canvas.create_window(935, 56, window=bgm_slider, width=120, height=18),
+        935, 56
     )
 
 
 # removes old canvas items and widgets before switching pages
 def clear_screen():
+    global bg_canvas_id
+    positioned_items.clear()
     canvas.delete("all")
+    bg_canvas_id = None
 
     # keep the main canvas and remove other child widgets
     for widget in root.winfo_children():
@@ -315,13 +385,15 @@ def clear_screen():
 
 # start screen
 def show_main():
-    global active_screen
+    global active_screen, bg_canvas_id
     active_screen = "main"
     clear_screen()
+    w = max(50, canvas.winfo_width() or 1024)
+    h = max(50, canvas.winfo_height() or 576)
 
-    canvas.create_image(
+    bg_canvas_id = canvas.create_image(
         0, 0,
-        image=bg_img,
+        image=get_scaled_bg(w, h),
         anchor="nw"
     )
 
@@ -329,17 +401,14 @@ def show_main():
     ready_btn = Button(
         root,
         text="READY",
-        font=("Courier", 15 , "bold"),
+        font=("Courier", 15, "bold"),
         bg="#c3c5c6",
         bd=0,
         width=14,
         height=1,
         command=show_difficulty
     )
-    canvas.create_window(
-        511, 390,
-        window=ready_btn
-    )
+    place_item(canvas.create_window(511, 390, window=ready_btn), 511, 390)
 
     # button that opens the instructions popup
     info_btn = Button(
@@ -353,23 +422,22 @@ def show_main():
         height=1,
         command=show_instructions
     )
-    canvas.create_window(
-        511, 430,
-        window=info_btn
-    )
+    place_item(canvas.create_window(511, 430, window=info_btn), 511, 430)
 
     add_audio_controls()
 
 
 # difficulty selection screen
 def show_difficulty():
-    global active_screen
+    global active_screen, bg_canvas_id
     active_screen = "difficulty"
     clear_screen()
+    w = max(50, canvas.winfo_width() or 1024)
+    h = max(50, canvas.winfo_height() or 576)
 
-    canvas.create_image(
+    bg_canvas_id = canvas.create_image(
         0, 0,
-        image=bg2_img,
+        image=get_scaled_bg(w, h),
         anchor="nw"
     )
 
@@ -387,10 +455,7 @@ def show_difficulty():
         height=1,
         command=show_main
     )
-    canvas.create_window(
-        70, 40,
-        window=back_btn
-    )
+    place_item(canvas.create_window(70, 40, window=back_btn), 70, 40)
 
     # difficulty buttons for Easy, Medium, and Hard
     btn_easy = Button(
@@ -408,10 +473,7 @@ def show_difficulty():
         height=1,
         command=lambda: start_countdown("Easy")
     )
-    canvas.create_window(
-        361, 345,
-        window=btn_easy
-    )
+    place_item(canvas.create_window(361, 345, window=btn_easy), 361, 345)
 
     btn_med = Button(
         root,
@@ -428,10 +490,7 @@ def show_difficulty():
         height=1,
         command=lambda: start_countdown("Medium")
     )
-    canvas.create_window(
-        523, 345,
-        window=btn_med
-    )
+    place_item(canvas.create_window(523, 345, window=btn_med), 523, 345)
 
     btn_hard = Button(
         root,
@@ -448,17 +507,14 @@ def show_difficulty():
         height=1,
         command=lambda: start_countdown("Hard")
     )
-    canvas.create_window(
-        677, 345,
-        window=btn_hard
-    )
+    place_item(canvas.create_window(677, 345, window=btn_hard), 677, 345)
 
     add_audio_controls()
 
 
 # resets score and question index before countdown
 def start_countdown(level):
-    global current_difficulty, question_number, score, active_screen
+    global current_difficulty, question_number, score, active_screen, bg_canvas_id
 
     # reset counters for a fresh round
     active_screen = "countdown"
@@ -467,24 +523,29 @@ def start_countdown(level):
     score = 0
 
     clear_screen()
+    w = max(50, canvas.winfo_width() or 1024)
+    h = max(50, canvas.winfo_height() or 576)
 
-    canvas.create_image(
+    bg_canvas_id = canvas.create_image(
         0, 0,
-        image=ready_bg_img,
+        image=get_scaled_bg(w, h),
         anchor="nw"
     )
 
     add_audio_controls()
+    # start 3-second countdown
     run_countdown(3)
 
 
 # 3 second countdown before showing questions
 def run_countdown(count):
     canvas.delete("countdown_text")
+    w = max(50, canvas.winfo_width() or 1024)
+    h = max(50, canvas.winfo_height() or 576)
 
     if count > 0:
         canvas.create_text(
-            500, 315,
+            int(500 * (w / 1024)), int(315 * (h / 576)),
             text=str(count),
             font=("Courier", 65, "bold"),
             fill="#f4d03f",
@@ -499,14 +560,16 @@ def run_countdown(count):
 
 # displays the current question and answer buttons
 def start_quiz():
-    global question_number, active_screen, current_correct_answer
+    global question_number, active_screen, current_correct_answer, bg_canvas_id
 
     active_screen = "quiz"
     clear_screen()
+    w = max(50, canvas.winfo_width() or 1024)
+    h = max(50, canvas.winfo_height() or 576)
 
-    canvas.create_image(
+    bg_canvas_id = canvas.create_image(
         0, 0,
-        image=bg3_img,
+        image=get_scaled_bg(w, h),
         anchor="nw"
     )
 
@@ -524,10 +587,7 @@ def start_quiz():
         height=1,
         command=show_difficulty
     )
-    canvas.create_window(
-        70, 40,
-        window=back_btn
-    )
+    place_item(canvas.create_window(70, 40, window=back_btn), 70, 40)
 
     add_audio_controls()
 
@@ -543,12 +603,13 @@ def start_quiz():
     current_correct_answer = correct_answer
 
     # show current question text
-    canvas.create_text(
+    q_text = canvas.create_text(
         512, 230,
         text=f"Q{question_number + 1}: {question}",
         font=("Courier", 20, "bold"),
         fill="#f4d03f"
     )
+    place_item(q_text, 512, 230)
 
     # 2x2 grid positions for the four option buttons
     positions = [
@@ -574,24 +635,22 @@ def start_quiz():
                 height=1,
                 command=lambda ans=i: check_answer(ans, correct_answer)
             )
-            canvas.create_window(
-                x_pos,
-                y_pos,
-                window=opt_btn
-            )
+            place_item(canvas.create_window(x_pos, y_pos, window=opt_btn), x_pos, y_pos)
 
 
 # checks selected answer, plays sfx, updates score, and moves to next question
 def check_answer(answer, correct_answer):
-    global score, question_number, current_correct_answer
+    global score, question_number, current_correct_answer, bg_canvas_id
 
     # block number-key answers while feedback is shown
     current_correct_answer = None
     clear_screen()
+    w = max(50, canvas.winfo_width() or 1024)
+    h = max(50, canvas.winfo_height() or 576)
 
-    canvas.create_image(
+    bg_canvas_id = canvas.create_image(
         0, 0,
-        image=bg3_img,
+        image=get_scaled_bg(w, h),
         anchor="nw"
     )
 
@@ -608,12 +667,13 @@ def check_answer(answer, correct_answer):
         color = "#e74c3c"
         play_sfx(wrong_sfx)
 
-    canvas.create_text(
+    fb_text = canvas.create_text(
         512, 335,
         text=msg,
         font=("Courier", 23, "bold"),
         fill=color
     )
+    place_item(fb_text, 512, 335)
 
     # advance to next question after 1 second
     question_number += 1
@@ -622,13 +682,15 @@ def check_answer(answer, correct_answer):
 
 # final score screen with replay button
 def show_results():
-    global active_screen
+    global active_screen, bg_canvas_id
     active_screen = "results"
     clear_screen()
+    w = max(50, canvas.winfo_width() or 1024)
+    h = max(50, canvas.winfo_height() or 576)
 
-    canvas.create_image(
+    bg_canvas_id = canvas.create_image(
         0, 0,
-        image=bg3_img,
+        image=get_scaled_bg(w, h),
         anchor="nw"
     )
 
@@ -636,12 +698,13 @@ def show_results():
 
     total_q = len(questions.get(current_difficulty, []))
 
-    canvas.create_text(
+    res_text = canvas.create_text(
         512, 315,
         text=f"QUIZ DONE! SCORE: {score} / {total_q}",
         font=("Courier", 17, "bold"),
         fill="#f4d03f"
     )
+    place_item(res_text, 512, 315)
 
     # replay button returns to difficulty screen
     restart_btn = Button(
@@ -655,10 +718,7 @@ def show_results():
         height=1,
         command=show_difficulty
     )
-    canvas.create_window(
-        512, 375,
-        window=restart_btn
-    )
+    place_item(canvas.create_window(512, 375, window=restart_btn), 512, 375)
 
 
 # preload sound effects and start the app
