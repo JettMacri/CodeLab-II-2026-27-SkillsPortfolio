@@ -24,6 +24,13 @@ def load_students(path):
     return records
 
 
+def save_students(path, records):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(f"{len(records)}\n")
+        for s in records:
+            f.write(f"{s['code']},{s['name']},{s['cw'][0]},{s['cw'][1]},{s['cw'][2]},{s['exam']}\n")
+
+
 def total_score(s):
     return sum(s["cw"]) + s["exam"]
 
@@ -69,11 +76,13 @@ class StudentApp:
             ("2. Find Student", self.show_find),
             ("3. Highest Score", lambda: self.show_extreme(True)),
             ("4. Lowest Score", lambda: self.show_extreme(False)),
+            ("5. Sort Records", self.show_sort),
+            ("6. Add Student", self.show_add),
         ]:
             tk.Button(
                 sidebar, text=text, command=cmd, fg="#e2e8f0", bg="#1e293b",
                 activebackground="#2563eb", activeforeground="white",
-                relief="flat", bd=0, anchor="w", padx=16, pady=10, font=("Segoe UI", 10)
+                relief="flat", bd=0, anchor="w", padx=16, pady=9, font=("Segoe UI", 10)
             ).pack(fill="x")
 
         self.content = tk.Frame(root, bg="#f1f5f9", padx=20, pady=18)
@@ -91,6 +100,21 @@ class StudentApp:
         for widget in self.content.winfo_children():
             widget.destroy()
 
+    def make_table(self, parent, rows_data):
+        cols = ("name", "code", "cw", "exam", "pct", "grade")
+        tree = ttk.Treeview(parent, columns=cols, show="headings", height=11)
+        for col, title, w in [
+            ("name", "Name", 200), ("code", "Code", 90), ("cw", "Coursework", 110),
+            ("exam", "Exam", 90), ("pct", "Percentage", 100), ("grade", "Grade", 70)
+        ]:
+            tree.heading(col, text=title)
+            tree.column(col, width=w, anchor="center" if col != "name" else "w")
+        tree.pack(fill="both", expand=True)
+        for s in rows_data:
+            pct = percentage(s)
+            tree.insert("", "end", values=(s["name"], s["code"], f"{sum(s['cw'])}/60", f"{s['exam']}/100", f"{pct:.1f}%", grade(pct)))
+        return tree
+
     def show_all(self):
         self.clear_content()
         tk.Label(self.content, text="All Student Records", font=("Segoe UI", 16, "bold"), bg="#f1f5f9").pack(anchor="w")
@@ -101,23 +125,15 @@ class StudentApp:
         search_var = tk.StringVar()
         tk.Entry(top, textvariable=search_var, width=25, font=("Segoe UI", 10)).pack(side="left", padx=8)
 
-        cols = ("name", "code", "cw", "exam", "pct", "grade")
-        tree = ttk.Treeview(self.content, columns=cols, show="headings", height=12)
-        for col, title, w in [
-            ("name", "Name", 200), ("code", "Code", 90), ("cw", "Coursework", 110),
-            ("exam", "Exam", 90), ("pct", "Percentage", 100), ("grade", "Grade", 70)
-        ]:
-            tree.heading(col, text=title)
-            tree.column(col, width=w, anchor="center" if col != "name" else "w")
-        tree.pack(fill="both", expand=True)
+        holder = tk.Frame(self.content, bg="#f1f5f9")
+        holder.pack(fill="both", expand=True)
 
         def fill(*_):
-            tree.delete(*tree.get_children())
+            for w in holder.winfo_children():
+                w.destroy()
             q = search_var.get().strip().lower()
-            for s in self.students:
-                if not q or q in s["name"].lower() or q in str(s["code"]):
-                    pct = percentage(s)
-                    tree.insert("", "end", values=(s["name"], s["code"], f"{sum(s['cw'])}/60", f"{s['exam']}/100", f"{pct:.1f}%", grade(pct)))
+            filtered = [s for s in self.students if not q or q in s["name"].lower() or q in str(s["code"])]
+            self.make_table(holder, filtered)
 
         search_var.trace_add("write", fill)
         fill()
@@ -189,6 +205,87 @@ class StudentApp:
             return
         target = max(self.students, key=total_score) if highest else min(self.students, key=total_score)
         self.make_card(self.content, target)
+
+    def show_sort(self):
+        self.clear_content()
+        tk.Label(self.content, text="Sort Student Records", font=("Segoe UI", 16, "bold"), bg="#f1f5f9").pack(anchor="w", pady=(0, 10))
+
+        bar = tk.Frame(self.content, bg="#f1f5f9")
+        bar.pack(fill="x", pady=(0, 10))
+
+        field_var = tk.StringVar(value="Total")
+        order_var = tk.StringVar(value="Descending")
+
+        ttk.Combobox(bar, textvariable=field_var, values=["Total", "Name", "Coursework", "Exam"], state="readonly", width=14).pack(side="left", padx=(0, 8))
+        ttk.Combobox(bar, textvariable=order_var, values=["Ascending", "Descending"], state="readonly", width=14).pack(side="left", padx=(0, 8))
+
+        holder = tk.Frame(self.content, bg="#f1f5f9")
+        holder.pack(fill="both", expand=True)
+
+        keys = {
+            "Total": total_score,
+            "Name": lambda s: s["name"].lower(),
+            "Coursework": lambda s: sum(s["cw"]),
+            "Exam": lambda s: s["exam"],
+        }
+
+        def apply_sort():
+            for w in holder.winfo_children():
+                w.destroy()
+            rev = order_var.get() == "Descending"
+            ordered = sorted(self.students, key=keys[field_var.get()], reverse=rev)
+            self.make_table(holder, ordered)
+            self.status.config(text=f"Sorted by {field_var.get()} ({order_var.get()})")
+
+        tk.Button(bar, text="Sort", command=apply_sort, bg="#2563eb", fg="white", relief="flat", padx=14, pady=4).pack(side="left")
+        apply_sort()
+
+    def show_add(self):
+        self.clear_content()
+        tk.Label(self.content, text="Add Student Record", font=("Segoe UI", 16, "bold"), bg="#f1f5f9").pack(anchor="w", pady=(0, 10))
+
+        form = tk.Frame(self.content, bg="white", padx=20, pady=18)
+        form.pack(anchor="nw")
+
+        fields = [
+            ("Student Code (1000-9999):", tk.StringVar()),
+            ("Student Name:", tk.StringVar()),
+            ("Coursework 1 (0-20):", tk.StringVar()),
+            ("Coursework 2 (0-20):", tk.StringVar()),
+            ("Coursework 3 (0-20):", tk.StringVar()),
+            ("Exam Mark (0-100):", tk.StringVar()),
+        ]
+
+        for idx, (label, var) in enumerate(fields):
+            tk.Label(form, text=label, bg="white", font=("Segoe UI", 10)).grid(row=idx, column=0, sticky="w", pady=5, padx=(0, 12))
+            tk.Entry(form, textvariable=var, width=24, font=("Segoe UI", 10)).grid(row=idx, column=1, pady=5)
+
+        def submit():
+            try:
+                code = int(fields[0][1].get().strip())
+                name = fields[1][1].get().strip()
+                cw1 = int(fields[2][1].get().strip())
+                cw2 = int(fields[3][1].get().strip())
+                cw3 = int(fields[4][1].get().strip())
+                exam = int(fields[5][1].get().strip())
+            except ValueError:
+                messagebox.showerror("Invalid Input", "Enter valid numbers for code and marks.")
+                return
+
+            if not name or not (1000 <= code <= 9999):
+                messagebox.showerror("Invalid Input", "Name is required and code must be 1000-9999.")
+                return
+            if not all(0 <= m <= 20 for m in (cw1, cw2, cw3)) or not (0 <= exam <= 100):
+                messagebox.showerror("Invalid Input", "Coursework must be 0-20 and exam must be 0-100.")
+                return
+
+            self.students.append({"code": code, "name": name, "cw": [cw1, cw2, cw3], "exam": exam})
+            save_students(DATA_FILE, self.students)
+            self.status.config(text=f"Added {name} and saved to studentMarks.txt")
+            messagebox.showinfo("Saved", f"Added {name} to studentMarks.txt")
+            self.show_all()
+
+        tk.Button(form, text="Save Student", command=submit, bg="#2563eb", fg="white", relief="flat", padx=16, pady=6).grid(row=len(fields), column=1, sticky="e", pady=(12, 0))
 
 
 if __name__ == "__main__":
