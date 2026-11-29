@@ -5,17 +5,20 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
+# folder paths for rescources, data file and window icon so it works from anywhere
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 RES_DIR = os.path.join(SCRIPT_DIR, "rescources")
 DATA_PATH = os.path.join(RES_DIR, "studentMarks.txt")
 ICON_PATH = os.path.join(RES_DIR, "studenticon.png")
 
+# mark limits and layout sizes (3x20 coursework + 100 exam = 160 total)
 MIN_CODE, MAX_CODE = 1000, 9999
 MAX_CW, MAX_EXAM, MAX_TOTAL = 20, 100, 160
 REPORT_WIDTH = 79
 BAR_W, BAR_H = 440, 18
 FONT = "Segoe UI"
 
+# colour palette for topbar, cards, buttons and grades
 TOP_BG, TOP_HOVER, TOP_FG = "#141c2b", "#233049", "#cbd5e1"
 ACCENT, ACCENT_HOVER = "#0ea5e9", "#0284c7"
 AMBER, AMBER_HOVER = "#d97706", "#b45309"
@@ -54,16 +57,20 @@ NAV_ITEMS = (
     ("update", "8. Edit"),
 )
 
+# runtime state for loaded students, active tab and after() timer IDs
 students = []
 current_view = None
 status_job = None
 views, nav_buttons = {}, {}
 
+# quick score, percentage, grade and rank helpers
 cw_sum = lambda s: sum(s["marks"])
 total_pts = lambda s: cw_sum(s) + s["exam"]
 pct_of = lambda s: total_pts(s) * 100 / MAX_TOTAL
+# grade boundaries: A >= 70, B >= 60, C >= 50, D >= 40, else F
 grade_of = lambda p: "A" if p >= 70 else "B" if p >= 60 else "C" if p >= 50 else "D" if p >= 40 else "F"
 avg_pct = lambda: sum(pct_of(s) for s in students) / len(students) if students else 0.0
+# rank starts at 1 plus how many other students beat this total score
 rank_of = lambda s: 1 + sum(1 for o in students if total_pts(o) > total_pts(s))
 by_code = lambda code: next((s for s in students if s["code"] == code), None)
 
@@ -76,6 +83,7 @@ SORT_KEYS = {
 }
 
 
+# count how many students fall into each grade band for the summary chips
 def grade_counts():
     counts = {g: 0 for g in GRADE_COLORS}
     for s in students:
@@ -83,6 +91,7 @@ def grade_counts():
     return counts
 
 
+# check that input is a whole number inside the allowed range, or return an error msg
 def parse_int(text, low, high, label):
     val_str = text.strip()
     if not val_str:
@@ -94,6 +103,7 @@ def parse_int(text, low, high, label):
     return (num, None) if low <= num <= high else (None, f"{label} must be between {low} and {high}.")
 
 
+# validate all student fields and prevent duplicate student numbers (ignore=current student when editing)
 def validate_student(code_txt, name_txt, cw_txts, exam_txt, ignore=None):
     errs = []
     code, err = parse_int(code_txt, MIN_CODE, MAX_CODE, "Student number")
@@ -107,6 +117,7 @@ def validate_student(code_txt, name_txt, cw_txts, exam_txt, ignore=None):
     if not name:
         errs.append("Name cannot be empty.")
     elif "," in name:
+        # commas break the simple comma-separated format in studentMarks.txt
         errs.append("Name cannot contain commas.")
 
     marks = []
@@ -126,6 +137,7 @@ def validate_student(code_txt, name_txt, cw_txts, exam_txt, ignore=None):
     return {"code": code, "name": name, "marks": marks, "exam": exam}, []
 
 
+# parse one comma-separated line from studentMarks.txt into a student dict
 def parse_line(line):
     parts = [p.strip() for p in line.split(",")]
     if len(parts) != 6:
@@ -134,6 +146,7 @@ def parse_line(line):
     return None if errs else rec
 
 
+# load student records from rescources/studentMarks.txt on startup and warn if anything looks off
 def load_students():
     students.clear()
     os.makedirs(RES_DIR, exist_ok=True)
@@ -141,6 +154,7 @@ def load_students():
         messagebox.showwarning("File Not Found", f"Could not find {DATA_PATH}.\nA new file will be created on save.")
         return
     try:
+        # utf-8-sig strips a BOM if the file was saved from notepad or excel
         with open(DATA_PATH, "r", encoding="utf-8-sig") as f:
             lines = [line.strip() for line in f if line.strip()]
     except (OSError, UnicodeDecodeError) as e:
@@ -150,6 +164,7 @@ def load_students():
         return
 
     notes = []
+    # first line is normally the student count, but handle files without a count header too
     try:
         declared = int(lines[0])
         records = lines[1:]
@@ -173,6 +188,7 @@ def load_students():
         messagebox.showwarning("Data Notice", "\n\n".join(notes))
 
 
+# write records safely using a temp file before replacing so data isnt lost on error
 def save_students():
     os.makedirs(RES_DIR, exist_ok=True)
     tmp = DATA_PATH + ".tmp"
@@ -189,12 +205,14 @@ def save_students():
         return False
 
 
+# blend two hex colours smoothly (t from 0.0 to 1.0) for fades and row highlights
 def mix_hex(c1, c2, t):
     a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
     b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
     return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(a, b))
 
 
+# show a status message in the bottom bar and gently fade its colour back to neutral
 def set_status(msg, color=ACCENT):
     global status_job
     if status_job:
@@ -210,6 +228,7 @@ def set_status(msg, color=ACCENT):
     step_fade(0)
 
 
+# briefly highlight a row in the table after adding or editing a student
 def flash_row(tree, student):
     iid = str(student["code"])
     if not tree.exists(iid):
@@ -229,6 +248,7 @@ def flash_row(tree, student):
     step_flash(0)
 
 
+# reusable styled entry and button builders
 def make_entry(parent, var, width):
     return tk.Entry(
         parent, textvariable=var, width=width, font=(FONT, 11), relief="flat", bg=FIELD, fg=FG,
@@ -246,6 +266,7 @@ def make_btn(parent, text, cmd, bg=ACCENT, hover=ACCENT_HOVER):
     return btn
 
 
+# searchable listbox used in lookup, edit and delete tabs
 class StudentPicker(tk.Frame):
     def __init__(self, parent, on_select):
         super().__init__(parent, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
@@ -271,6 +292,7 @@ class StudentPicker(tk.Frame):
         self.count_lbl.pack(anchor="w", padx=14, pady=(0, 12))
         self.q_var.trace_add("write", lambda *a: self.refresh())
 
+    # rebuild filtered list while keeping current selection if still visible
     def refresh(self):
         prev = self.current()
         q = self.q_var.get().strip().lower()
@@ -287,6 +309,7 @@ class StudentPicker(tk.Frame):
         sel = self.lb.curselection()
         return self.shown[sel[0]] if sel else None
 
+    # pressing Enter selects the top filtered match
     def pick_first(self):
         if not self.shown:
             set_status("No student matches that search.", ERR)
@@ -296,6 +319,7 @@ class StudentPicker(tk.Frame):
         self.lb.see(0)
         self.on_select(self.shown[0])
 
+    # programmatically clear filter and select a specific student
     def select_student(self, student):
         self.q_var.set("")
         self.refresh()
@@ -308,6 +332,7 @@ class StudentPicker(tk.Frame):
                 break
 
 
+# summary card showing marks, rank, grade badge and animated percentage bar
 class StudentCard(tk.Frame):
     def __init__(self, parent):
         super().__init__(parent, bg=CARD, highlightbackground=BORDER, highlightthickness=1, padx=24, pady=20)
@@ -344,6 +369,7 @@ class StudentCard(tk.Frame):
         self.pct_lbl = tk.Label(pct_row, text="0.0%", font=(FONT, 15, "bold"), fg=ACCENT, bg=CARD)
         self.pct_lbl.pack(side="right")
 
+        # grade boundary lines at 40, 50, 60 and 70 percent
         self.cv = tk.Canvas(self, width=BAR_W, height=38, bg=CARD, highlightthickness=0)
         self.cv.pack(anchor="w")
         self.cv.create_rectangle(0, 0, BAR_W, BAR_H, fill=TRACK, outline="")
@@ -391,6 +417,7 @@ class StudentCard(tk.Frame):
             self.set_bar(pct, color)
             return
 
+        # cubic ease-out so the bar speeds up then settles smoothly
         def step(i=0):
             steps = 30
             ease = 1 - (1 - i / steps) ** 3
@@ -400,6 +427,7 @@ class StudentCard(tk.Frame):
         step(0)
 
 
+# form helpers for adding and editing records
 def make_form(parent):
     fvars = {}
     parent.grid_columnconfigure((0, 1), weight=1)
@@ -458,6 +486,7 @@ def make_table(parent):
     return tree
 
 
+# configure clam theme and strip default mappings so selection colours stay clean
 def init_styles():
     st = ttk.Style()
     st.theme_use("clam")
@@ -470,6 +499,7 @@ def init_styles():
     st.configure("Card.TCheckbutton", background=CARD, foreground=FG, font=(FONT, 10))
 
 
+# tab frame builder and navigation switcher
 def make_view(name, title, sub):
     fr = tk.Frame(content, bg=BG)
     fr.grid(row=0, column=0, sticky="nsew")
@@ -494,6 +524,7 @@ def show_view(name):
         VIEW_HOOKS[name]()
 
 
+# refresh roster table, summary totals and grade counters
 def refresh_roster():
     q = search_var.get().strip().lower()
     rows = [s for s in students if q in s["name"].lower() or q in str(s["code"])]
@@ -506,6 +537,7 @@ def refresh_roster():
         chip.config(text=f"{g}: {counts[g]}")
 
 
+# keep pickers, cards and forms in sync after changes
 def sync_all():
     refresh_roster()
     for p in (find_picker, del_picker, upd_picker):
@@ -517,6 +549,7 @@ def sync_all():
         clear_form(upd_vars)
 
 
+# jump to lookup tab when double-clicking a roster row
 def on_row_double_click(e):
     if roster_tree.identify_region(e.x, e.y) != "cell" or not roster_tree.selection():
         return
@@ -526,6 +559,7 @@ def on_row_double_click(e):
         find_picker.select_student(s)
 
 
+# display highest or lowest overall scorer (handles ties)
 def show_extreme(key, highest):
     card = extreme_cards[key]
     word = "highest" if highest else "lowest"
@@ -542,6 +576,7 @@ def show_extreme(key, highest):
         set_status(f"{len(tied)} tied for {word} score {target} / 160 ({', '.join(s['name'] for s in tied)}).", ACCENT)
 
 
+# sort records for preview or save order back to file (rolls back if save fails)
 def run_sort(save=False):
     col, order = sort_col_var.get(), sort_ord_var.get()
     ordered = sorted(students, key=SORT_KEYS[col], reverse=(order == "Descending"))
@@ -559,6 +594,7 @@ def run_sort(save=False):
         students[:] = old
 
 
+# add, edit and delete record actions (each rolls back memory if save_students fails)
 def add_record():
     rec, errs = read_form(add_vars)
     if errs:
@@ -612,6 +648,7 @@ def delete_record():
     set_status(f"Deleted {s['name']}. {len(students)} students remain.", OK)
 
 
+# export class summary as formatted .txt or .csv spreadsheet
 def build_txt():
     counts = grade_counts()
     top = max(students, key=total_pts)
@@ -679,6 +716,7 @@ def quit_app():
         root.destroy()
 
 
+# main window setup, centering and icon
 root = tk.Tk()
 root.title("Student Marks Tracker")
 root.minsize(1050, 650)
@@ -686,12 +724,14 @@ root.configure(bg=BG)
 sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
 root.geometry(f"1200x720+{(sw - 1200) // 2}+{max((sh - 720) // 2, 0)}")
 
+# keep app_icon referenced so python doesnt garbage-collect the tkinter image
 if os.path.exists(ICON_PATH):
     app_icon = ImageTk.PhotoImage(Image.open(ICON_PATH))
     root.iconphoto(False, app_icon)
 
 init_styles()
 
+# top navigation bar and quick action buttons
 topbar = tk.Frame(root, bg=TOP_BG, height=54)
 topbar.pack(side="top", fill="x")
 topbar.pack_propagate(False)
@@ -719,6 +759,7 @@ for key, caption in NAV_ITEMS:
     b.bind("<Leave>", lambda e, n=key, btn=b: btn.config(bg=TOP_BG) if current_view != n else None)
     nav_buttons[key] = b
 
+# bottom status strip
 bot = tk.Frame(root, bg=TOP_BG, height=30)
 bot.pack(side="bottom", fill="x")
 bot.pack_propagate(False)
@@ -726,11 +767,13 @@ status_lbl = tk.Label(bot, text="Ready", font=(FONT, 9), fg=TOP_FG, bg=TOP_BG, a
 status_lbl.pack(side="left", fill="y")
 tk.Label(bot, text="Ctrl + 1..8 tabs", font=(FONT, 9), fg=MUTED, bg=TOP_BG, padx=16).pack(side="right", fill="y")
 
+# stacked tab container (all 8 views sit in grid cell 0,0 and tkraise swaps them)
 content = tk.Frame(root, bg=BG)
 content.pack(fill="both", expand=True)
 content.grid_rowconfigure(0, weight=1)
 content.grid_columnconfigure(0, weight=1)
 
+# 1. Roster tab- to check student record and class averages
 all_v = make_view("all", "Student Roster", "Search records, inspect class averages, and double-click a row")
 bar = tk.Frame(all_v, bg=BG)
 bar.pack(fill="x", padx=26, pady=(0, 10))
@@ -759,6 +802,7 @@ roster_tree = make_table(all_v)
 roster_tree.bind("<Double-1>", on_row_double_click)
 search_var.trace_add("write", lambda *a: refresh_roster())
 
+# 2. Lookup tab- look up with name id or anyother deatils provided
 find_v = make_view("find", "Student Lookup", "Pick a student on the right to view marks and grade breakdown")
 find_split = tk.Frame(find_v, bg=BG)
 find_split.pack(fill="both", expand=True, padx=26, pady=(0, 18))
@@ -767,12 +811,14 @@ find_picker = StudentPicker(find_split, lambda s: (find_card.show(s), set_status
 find_card.pack(side="left", anchor="n", padx=(0, 20))
 find_picker.pack(side="left", fill="y")
 
+# 3 & 4. Top and low mark tabs- to see the top marks and low marks easy and fast with grading as well
 extreme_cards = {}
 for k, t, sub in (("highest", "Top Score Spotlight", "Highest total"), ("lowest", "Lowest Score Spotlight", "Lowest total")):
     ev = make_view(k, t, sub)
     extreme_cards[k] = StudentCard(ev)
     extreme_cards[k].pack(anchor="nw", padx=26, pady=(0, 18))
 
+# 5. Sort tab- sort according to makrs attendance and everything
 sort_v = make_view("sort", "Sort Records", "Order students by mark category or name")
 sbar = tk.Frame(sort_v, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
 sbar.pack(fill="x", padx=26, pady=(0, 10))
@@ -789,6 +835,7 @@ sort_lbl = tk.Label(sort_v, text="", font=(FONT, 9), fg=MUTED, bg=BG, anchor="w"
 sort_lbl.pack(fill="x", padx=28, pady=(0, 6))
 sort_tree = make_table(sort_v)
 
+# 6. Add student- tab u can add student and their details
 add_v = make_view("add", "New Student Entry", "Enter marks and student details to append a record")
 acard = tk.Frame(add_v, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
 acard.pack(anchor="nw", padx=26, pady=(0, 18))
@@ -800,6 +847,7 @@ arow.pack(fill="x", padx=30, pady=(8, 20))
 make_btn(arow, "Save Record", add_record, OK, "#166534").pack(side="left")
 make_btn(arow, "Clear", lambda: clear_form(add_vars), SEC, SEC_HOVER).pack(side="left", padx=10)
 
+# 7. Delete student tab- delete student data and history
 del_v = make_view("delete", "Remove Record", "Choose a student to review before deleting")
 dbody = tk.Frame(del_v, bg=BG)
 dbody.pack(fill="both", expand=True, padx=26, pady=(0, 18))
@@ -811,6 +859,7 @@ dright.pack(side="left", anchor="n")
 del_card.pack(anchor="w")
 make_btn(dright, "Delete Record", delete_record, ERR, DANGER_HOVER).pack(anchor="w", pady=12)
 
+# 8. Edit student tab- pick a student and update their details or marks
 upd_v = make_view("update", "Edit Record", "Select a student from the list to modify marks or details")
 ubody = tk.Frame(upd_v, bg=BG)
 ubody.pack(fill="both", expand=True, padx=26, pady=(0, 18))
@@ -827,6 +876,7 @@ make_btn(urow, "Reset", lambda: (fill_form(upd_vars, upd_picker.current()), set_
 upd_picker.pack(side="left", fill="y", padx=(0, 20))
 ucard.pack(side="left", anchor="n")
 
+# tab refresh callbacks and keyboard shortcuts
 VIEW_HOOKS = {
     "all": lambda: (refresh_roster(), set_status(f"Showing {len(students)} records. Double-click a row to inspect.")),
     "find": find_picker.refresh,
@@ -837,11 +887,13 @@ VIEW_HOOKS = {
     "update": upd_picker.refresh,
 }
 
+# bind Ctrl+1 through Ctrl+8 to switch tabs quickly
 for idx, (k, _) in enumerate(NAV_ITEMS, 1):
     root.bind(f"<Control-Key-{idx}>", lambda e, n=k: show_view(n))
 
 root.protocol("WM_DELETE_WINDOW", quit_app)
 
+# startup sequence: load file, sync widgets, open roster and show status
 load_students()
 sync_all()
 show_view("all")
